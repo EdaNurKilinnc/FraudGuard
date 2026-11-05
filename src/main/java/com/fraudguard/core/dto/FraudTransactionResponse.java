@@ -1,6 +1,7 @@
 package com.fraudguard.core.dto;
 
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.entity.TransactionStatus;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -16,13 +17,14 @@ public record FraudTransactionResponse(
     public static FraudTransactionResponse fromEntity(
             FraudTransaction transaction) {
 
+        TransactionStatus status = transaction.getStatus();
         return new FraudTransactionResponse(
                 transaction.getId(),
                 transaction.getMerchantId(),
                 transaction.getCustomerId(),
                 transaction.getAmount(),
                 transaction.getTransactionDate(),
-                transaction.getStatus()
+                status == null ? null : status.name()
         );
     }
 }

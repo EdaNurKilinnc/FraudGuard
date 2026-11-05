@@ -1,6 +1,7 @@
 package com.fraudguard.core.controller;
 
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.entity.TransactionStatus;
 import com.fraudguard.core.exception.GlobalExceptionHandler;
 import com.fraudguard.core.repository.FraudTransactionRepository;
 import com.fraudguard.core.service.FraudDetectionService;
@@ -54,7 +55,7 @@ class FraudTransactionControllerTest {
         transaction.setCustomerId("customer-2");
         transaction.setAmount(new BigDecimal("125000.50"));
         transaction.setTransactionDate(LocalDateTime.of(2026, 11, 5, 12, 30, 15));
-        transaction.setStatus("SUSPICIOUS");
+        transaction.setStatus(TransactionStatus.SUSPICIOUS);
         when(repository.findById(42L)).thenReturn(Optional.of(transaction));
 
         mockMvc.perform(get("/api/v1/transactions/{id}", 42L))
@@ -200,7 +201,7 @@ class FraudTransactionControllerTest {
         transaction.setCustomerId("customer-2");
         transaction.setAmount(new BigDecimal("150.25"));
         transaction.setTransactionDate(LocalDateTime.of(2026, 11, 5, 12, 30, 15));
-        transaction.setStatus("APPROVED");
+        transaction.setStatus(TransactionStatus.APPROVED);
         return transaction;
     }
 }

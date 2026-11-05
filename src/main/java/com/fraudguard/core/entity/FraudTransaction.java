@@ -30,5 +30,6 @@ public class FraudTransaction {
 
     private LocalDateTime transactionDate; // İşlemin değerlendirilme zamanı
 
-    private String status; // PENDING, APPROVED, REJECTED, SUSPICIOUS
+    @Enumerated(EnumType.STRING)
+    private TransactionStatus status;
 }

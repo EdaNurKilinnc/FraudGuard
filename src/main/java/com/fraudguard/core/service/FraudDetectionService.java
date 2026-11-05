@@ -1,6 +1,7 @@
 package com.fraudguard.core.service;
 
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.entity.TransactionStatus;
 import com.fraudguard.core.exception.TransactionNotFoundException;
 import com.fraudguard.core.repository.FraudTransactionRepository;
 
@@ -28,9 +29,9 @@ public class FraudDetectionService {
         BigDecimal limit = new BigDecimal("100000");
 
         if (transaction.getAmount().compareTo(limit) > 0) {
-            transaction.setStatus("SUSPICIOUS");
+            transaction.setStatus(TransactionStatus.SUSPICIOUS);
         } else {
-            transaction.setStatus("APPROVED");
+            transaction.setStatus(TransactionStatus.APPROVED);
         }
 
         return repository.save(transaction);
