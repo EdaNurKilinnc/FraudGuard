@@ -1,13 +1,11 @@
 package com.fraudguard.core.service;
-//Service (İş Zekası): "Bu işlem sahte mi? Miktarı çok mu yüksek?" gibi kuralları yazacağımız beyin takımımız.
-//Süper! Veritabanı tablomuz (Entity) ve veritabanıyla konuşacak kuryemiz (Repository) hazır.
-// Şimdi sıra sistemin Beynini, yani karar mekanizmasını yazmaya geldi.
-//
-//Burada Service katmanını oluşturacağız. İlk sahtekarlık kuralımızı
-// çok basit tutalım: Eğer bir işlem 100.000 TL'den büyükse bunu doğrudan
-// "ŞÜPHELİ" (SUSPICIOUS) olarak işaretle, değilse "ONAYLANDI" (APPROVED) yap.
+
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.exception.TransactionNotFoundException;
 import com.fraudguard.core.repository.FraudTransactionRepository;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -18,25 +16,35 @@ public class FraudDetectionService {
 
     private final FraudTransactionRepository repository;
 
-    // Kuryemizi (Repository) bu sınıfa dahil ediyoruz (Dependency Injection)
     public FraudDetectionService(FraudTransactionRepository repository) {
         this.repository = repository;
     }
 
+    // Mevcut fraud analizimiz
     public FraudTransaction processTransaction(FraudTransaction transaction) {
-        // İşlemin yapıldığı anı sisteme kaydedelim
+
         transaction.setTransactionDate(LocalDateTime.now());
 
-        // Kural 1: İşlem tutarı 100.000'den büyük mü?
         BigDecimal limit = new BigDecimal("100000");
 
         if (transaction.getAmount().compareTo(limit) > 0) {
-            transaction.setStatus("SUSPICIOUS"); // Şüpheli
+            transaction.setStatus("SUSPICIOUS");
         } else {
-            transaction.setStatus("APPROVED"); // Onaylandı
+            transaction.setStatus("APPROVED");
         }
 
-        // Kararı verdikten sonra veritabanına kaydet
         return repository.save(transaction);
+    }
+
+    // Yeni: ID ile işlem sorgulama
+    public FraudTransaction getTransactionById(Long id) {
+
+        return repository.findById(id)
+                .orElseThrow(() -> new TransactionNotFoundException(id));
+    }
+
+    // Yeni: İşlemleri sayfalayarak listeleme
+    public Page<FraudTransaction> getTransactions(Pageable pageable) {
+        return repository.findAll(pageable);
     }
 }
