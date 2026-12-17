@@ -1,16 +1,18 @@
 package com.fraudguard.core.service;
-//Service (İş Zekası): "Bu işlem sahte mi? Miktarı çok mu yüksek?" gibi kuralları yazacağımız beyin takımımız.
-//Süper! Veritabanı tablomuz (Entity) ve veritabanıyla konuşacak kuryemiz (Repository) hazır.
-// Şimdi sıra sistemin Beynini, yani karar mekanizmasını yazmaya geldi.
-//
-//Burada Service katmanını oluşturacağız. İlk sahtekarlık kuralımızı
-// çok basit tutalım: Eğer bir işlem 100.000 TL'den büyükse bunu doğrudan
-// "ŞÜPHELİ" (SUSPICIOUS) olarak işaretle, değilse "ONAYLANDI" (APPROVED) yap.
+
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.exception.CompanyNotFoundException;
+import com.fraudguard.core.repository.CompanyRepository;
+import org.springframework.transaction.annotation.Transactional;
+import com.fraudguard.core.fraud.FraudAssessmentService;
+import com.fraudguard.core.fraud.FraudAssessment;
+import com.fraudguard.core.exception.TransactionNotFoundException;
 import com.fraudguard.core.repository.FraudTransactionRepository;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Service
@@ -18,25 +20,53 @@ public class FraudDetectionService {
 
     private final FraudTransactionRepository repository;
 
-    // Kuryemizi (Repository) bu sınıfa dahil ediyoruz (Dependency Injection)
-    public FraudDetectionService(FraudTransactionRepository repository) {
+    private final FraudAssessmentService assessmentService;
+    private final CompanyRepository companyRepository;
+
+    public FraudDetectionService(FraudTransactionRepository repository,
+                                 FraudAssessmentService assessmentService, CompanyRepository companyRepository) {
         this.repository = repository;
+        this.assessmentService = assessmentService;
+        this.companyRepository = companyRepository;
     }
 
-    public FraudTransaction processTransaction(FraudTransaction transaction) {
-        // İşlemin yapıldığı anı sisteme kaydedelim
+    // Mevcut fraud analizimiz
+    @Transactional
+    public FraudTransaction processTransaction(FraudTransaction transaction, Long companyId) {
+        validateCompanyId(companyId);
+        transaction.setCompany(companyRepository.findById(companyId)
+                .orElseThrow(() -> new CompanyNotFoundException(companyId)));
+
         transaction.setTransactionDate(LocalDateTime.now());
 
-        // Kural 1: İşlem tutarı 100.000'den büyük mü?
-        BigDecimal limit = new BigDecimal("100000");
+        FraudAssessment assessment = assessmentService.assess(transaction);
+        transaction.setStatus(assessment.status());
+        transaction.setRiskScore(assessment.riskScore());
+        transaction.setAssessmentVersion(assessment.assessmentVersion());
+        transaction.setMatchedRules(assessment.matchedRules());
 
-        if (transaction.getAmount().compareTo(limit) > 0) {
-            transaction.setStatus("SUSPICIOUS"); // Şüpheli
-        } else {
-            transaction.setStatus("APPROVED"); // Onaylandı
-        }
-
-        // Kararı verdikten sonra veritabanına kaydet
         return repository.save(transaction);
+    }
+
+    // Yeni: ID ile işlem sorgulama
+    @Transactional(readOnly = true)
+    public FraudTransaction getTransactionById(Long id, Long companyId) {
+        validateCompanyId(companyId);
+
+        return repository.findByIdAndCompany_Id(id, companyId)
+                .orElseThrow(() -> new TransactionNotFoundException(id));
+    }
+
+    // Yeni: İşlemleri sayfalayarak listeleme
+    @Transactional(readOnly = true)
+    public Page<FraudTransaction> getTransactions(Pageable pageable, Long companyId) {
+        validateCompanyId(companyId);
+        return repository.findAllByCompany_Id(companyId, pageable);
+    }
+
+    private void validateCompanyId(Long companyId) {
+        if (companyId == null || companyId <= 0) {
+            throw new IllegalArgumentException("Firma ID sıfırdan büyük olmalıdır.");
+        }
     }
 }

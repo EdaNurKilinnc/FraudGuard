@@ -34,3 +34,16 @@ build/
 # Yerel veritabani ayarlari ve gizli bilgiler
 /src/main/resources/application.properties
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+/backups/
+/outputs/
+/work/
+first-admin-*.txt
+*before-users*.sql
+*before-api-key*.sql
