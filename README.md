@@ -2,7 +2,7 @@
 
 A Java/Spring Boot backend for explainable, rule-based financial transaction risk assessment with company-scoped access controls. Developed as a Computer Engineering graduation project.
 
-The current checkpoint covers stages 01–05: transaction APIs, a rule engine, risk scoring, versioned persistence, company isolation and user authentication. Machine learning and the React interface are planned.
+The current checkpoint covers stages 01–05: transaction APIs, a rule engine, risk scoring, versioned persistence, company isolation and user authentication. Stage 06.1 adds the SQL schema and tests for idempotency and audit; request replay and automatic audit writes are not yet connected to the HTTP processing flow. Machine learning and the React interface are planned.
 
 ## Implemented features
 
@@ -16,7 +16,20 @@ The current checkpoint covers stages 01–05: transaction APIs, a rule engine, r
 - Session authentication, logout and CSRF protection for dashboard APIs; BCrypt password hashes.
 - `ADMIN` can create users in its own company. `ADMIN` and `ANALYST` can read their company's transactions.
 - Existing sessions are checked against current account/company activity and role when accessing dashboard business endpoints.
-- Flyway migrations V1–V6, PostgreSQL JSONB assessment details and Hibernate schema validation.
+- Flyway migrations V1–V6 for the existing application, plus the V7 idempotency/audit schema foundation; PostgreSQL JSONB details and Hibernate schema validation.
+
+### Stage 06.1 schema foundation
+
+`V7__create_idempotency_and_audit.sql` defines:
+
+- `idempotency_records`: a unique `(company_id, request_key)`, a SHA-256 request digest, `PROCESSING`/`COMPLETED` state and a completed JSONB response snapshot.
+- `transaction_audit_events`: company, transaction, event type and timezone-aware timestamp; one `TRANSACTION_CREATED` event per transaction.
+- Composite transaction/company foreign keys to prevent cross-company links.
+- CHECK constraints to reject incomplete completed results and inconsistent timestamps.
+
+Keys are defined as 1–128 ASCII letters, digits or `._:-`. Only successful HTTP 200 result snapshots are supported by this initial schema. Processing and result fields will be populated by the next service integration step. No automatic expiry policy is implemented.
+
+V7 was tested on isolated H2 and a disposable local PostgreSQL database. It has not been applied to the existing application database. With normal migrations disabled and no new entity mappings, the existing V6 application remains usable. Existing POST requests still follow their original processing behavior; they do not yet have duplicate-request protection.
 
 ## Architecture
 
@@ -139,7 +152,7 @@ mvn package
 java -jar target/core-0.0.1-SNAPSHOT.jar
 ```
 
-The default suite uses in-memory H2 test profiles. The PostgreSQL profile adds `PostgresPersistenceIT`, using a disposable PostgreSQL 15.14 container, not the application database. The stages 01–05 checkpoint has 246 default test invocations and 16 PostgreSQL-profile test invocations. Treat these as separate suites; actual results are in `target/surefire-reports` and `target/failsafe-reports`.
+The default suite uses in-memory H2 test profiles. Stage 06.1 has 275 passing default test invocations (246 previous tests plus 29 schema tests). The PostgreSQL profile contains 19 test invocations after adding three V7 checks, using a disposable PostgreSQL 15.14 container. The expanded 19-test Docker suite has not yet been rerun in the current tool environment because Docker engine access was denied. V7 migration, constraints, JSONB and rollback were additionally verified in a separate disposable local PostgreSQL database. Surefire and Failsafe results are separate suites, recorded under `target/surefire-reports` and `target/failsafe-reports`.
 
 Tests cover amount boundaries, rule/scoring behavior, DTOs, HTTP/JSON responses, schema constraints and migrations, API-key rejection, role restrictions, CSRF, sessions and company isolation. H2 checks complement real PostgreSQL checks.
 
@@ -152,7 +165,7 @@ Tests cover amount boundaries, rule/scoring behavior, DTOs, HTTP/JSON responses,
 | 03 | Scoring, decisions and explanations | Implemented |
 | 04 | Assessment persistence and Flyway | Implemented |
 | 05 | Companies, isolation, API keys and user roles | Implemented |
-| 06 | Idempotency and audit events | Planned; design discussed |
+| 06 | Idempotency and audit events | In progress: 06.1 schema/tests complete; service integration next |
 | 07 | Supabase PostgreSQL migration | Planned |
 | 08 | ML data analysis, training and evaluation | Planned |
 | 09 | React management interface | Planned |

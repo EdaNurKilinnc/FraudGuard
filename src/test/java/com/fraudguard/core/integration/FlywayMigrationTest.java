@@ -27,12 +27,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FlywayMigrationTest {
 
     @Test
-    void freshDatabaseMigratesToVersionSix() throws Exception {
+    void freshDatabaseMigratesToVersionSeven() throws Exception {
         String url = testUrl();
         Flyway flyway = flyway(url);
         flyway.migrate();
 
-        assertEquals("6", flyway.info().current().getVersion().getVersion());
+        assertEquals("7", flyway.info().current().getVersion().getVersion());
         try (var connection = DriverManager.getConnection(url, "sa", "");
              var result = connection.createStatement().executeQuery("SELECT COUNT(*) FROM transactions")) {
             assertTrue(result.next());

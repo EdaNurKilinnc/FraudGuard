@@ -69,7 +69,7 @@ class PostgresPersistenceIT extends TransactionPersistenceTest {
 
     @Test
     void migrationsCreateNativeJsonbOnPostgres() {
-        assertEquals("6", flyway.info().current().getVersion().getVersion());
+        assertEquals("7", flyway.info().current().getVersion().getVersion());
         assertEquals("jsonb", jdbc.queryForObject("""
                 SELECT data_type FROM information_schema.columns
                 WHERE table_schema = 'public'
@@ -145,5 +145,56 @@ class PostgresPersistenceIT extends TransactionPersistenceTest {
                         """, passwordEncoder.encode("Postgres-Test-Password!")));
 
         assertEquals("23503", assertInstanceOf(SQLException.class, failure.getMostSpecificCause()).getSQLState());
+    }
+
+    @Test
+    void postgresIdempotencyKeysAreUniqueOnlyWithinTheirCompany() {
+        String key = "schema-" + UUID.randomUUID();
+        try {
+            jdbc.update("INSERT INTO idempotency_records(company_id, request_key, request_hash) VALUES (1, ?, ?)", key, "a".repeat(64));
+            jdbc.update("INSERT INTO idempotency_records(company_id, request_key, request_hash) VALUES (2, ?, ?)", key, "a".repeat(64));
+            var failure = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                    "INSERT INTO idempotency_records(company_id, request_key, request_hash) VALUES (1, ?, ?)", key, "b".repeat(64)));
+            assertEquals("23505", assertInstanceOf(SQLException.class, failure.getMostSpecificCause()).getSQLState());
+        } finally {
+            jdbc.update("DELETE FROM idempotency_records WHERE request_key=?", key);
+        }
+    }
+
+    @Test
+    void postgresAuditCannotReferenceAnotherCompanyTransaction() {
+        String merchant = "schema-" + UUID.randomUUID();
+        jdbc.update("INSERT INTO transactions(company_id, merchant_id, customer_id, amount) VALUES (1, ?, 'schema', 100)", merchant);
+        Long id = jdbc.queryForObject("SELECT id FROM transactions WHERE merchant_id=?", Long.class, merchant);
+        try {
+            var failure = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                    "INSERT INTO transaction_audit_events(company_id, transaction_id, event_type) VALUES (2, ?, 'TRANSACTION_CREATED')", id));
+            assertEquals("23503", assertInstanceOf(SQLException.class, failure.getMostSpecificCause()).getSQLState());
+        } finally {
+            jdbc.update("DELETE FROM transactions WHERE id=?", id);
+        }
+    }
+
+    @Test
+    void postgresCompletedResponseUsesNativeJsonbAndEnforcesOwnership() {
+        String merchant = "schema-" + UUID.randomUUID();
+        String key = "schema-" + UUID.randomUUID();
+        jdbc.update("INSERT INTO transactions(company_id, merchant_id, customer_id, amount) VALUES (1, ?, 'schema', 100)", merchant);
+        Long id = jdbc.queryForObject("SELECT id FROM transactions WHERE merchant_id=?", Long.class, merchant);
+        try {
+            jdbc.update("INSERT INTO idempotency_records(company_id, request_key, request_hash) VALUES (1, ?, ?)", key, "a".repeat(64));
+            jdbc.update("""
+                    UPDATE idempotency_records SET status='COMPLETED', transaction_id=?, response_status=200,
+                    response_body=CAST(? AS JSONB), completed_at=CURRENT_TIMESTAMP WHERE request_key=?
+                    """, id, "{\"id\":" + id + "}", key);
+            assertEquals(id.toString(), jdbc.queryForObject(
+                    "SELECT response_body->>'id' FROM idempotency_records WHERE request_key=?", String.class, key));
+            var failure = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                    "UPDATE idempotency_records SET company_id=2 WHERE request_key=?", key));
+            assertEquals("23503", assertInstanceOf(SQLException.class, failure.getMostSpecificCause()).getSQLState());
+        } finally {
+            jdbc.update("DELETE FROM idempotency_records WHERE request_key=?", key);
+            jdbc.update("DELETE FROM transactions WHERE id=?", id);
+        }
     }
 }
