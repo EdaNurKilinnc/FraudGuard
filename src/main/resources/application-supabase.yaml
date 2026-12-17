@@ -1,0 +1,32 @@
+# Opt-in only: activate after the target schema and data have been verified.
+# Required values deliberately have no local database fallback.
+spring:
+  datasource:
+    url: jdbc:postgresql://${SUPABASE_DB_HOST}:5432/postgres
+    username: ${SUPABASE_DB_USERNAME}
+    password: ${SUPABASE_DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 3
+      minimum-idle: 0
+      connection-timeout: 10000
+      data-source-properties:
+        sslmode: verify-full
+        sslrootcert: ${SUPABASE_DB_SSLROOTCERT}
+        currentSchema: fraudguard
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        default_schema: fraudguard
+  flyway:
+    enabled: false
+    default-schema: fraudguard
+    schemas: fraudguard
+    baseline-on-migrate: false
+    clean-disabled: true
+  sql:
+    init:
+      mode: never
