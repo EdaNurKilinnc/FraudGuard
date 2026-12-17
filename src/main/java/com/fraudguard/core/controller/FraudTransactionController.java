@@ -6,6 +6,8 @@ import com.fraudguard.core.dto.FraudTransactionPageResponse;
 import com.fraudguard.core.dto.FraudTransactionRequest;
 import com.fraudguard.core.dto.FraudTransactionResponse;
 import com.fraudguard.core.service.FraudDetectionService;
+import com.fraudguard.core.security.CompanyPrincipal;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 // Entity: Veritabanındaki transactions tablosunu temsil eder.
 import com.fraudguard.core.entity.FraudTransaction;
@@ -58,7 +60,8 @@ public class FraudTransactionController {
     @GetMapping
     public ResponseEntity<FraudTransactionPageResponse> getTransactions(
             @RequestParam(name = "page", defaultValue = "0") int page,
-            @RequestParam(name = "size", defaultValue = "10") int size) {
+            @RequestParam(name = "size", defaultValue = "10") int size,
+            @AuthenticationPrincipal(errorOnInvalidType = true) CompanyPrincipal principal) {
         if (page < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Sayfa numarası sıfır veya daha büyük olmalıdır.");
@@ -68,7 +71,7 @@ public class FraudTransactionController {
                     "Sayfa boyutu 1 ile 100 arasında olmalıdır.");
         }
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id"));
-        Page<FraudTransactionResponse> result = service.getTransactions(pageable)
+        Page<FraudTransactionResponse> result = service.getTransactions(pageable, principal.companyId())
                 .map(FraudTransactionResponse::fromEntity);
         return ResponseEntity.ok(new FraudTransactionPageResponse(
                 result.getContent(), result.getNumber(), result.getSize(),
@@ -77,8 +80,9 @@ public class FraudTransactionController {
 
     @GetMapping("/{id}")
     public ResponseEntity<FraudTransactionResponse> getTransactionById(
-            @PathVariable("id") Long id) {
-        FraudTransaction transaction = service.getTransactionById(id);
+            @PathVariable("id") Long id,
+            @AuthenticationPrincipal(errorOnInvalidType = true) CompanyPrincipal principal) {
+        FraudTransaction transaction = service.getTransactionById(id, principal.companyId());
         return ResponseEntity.ok(FraudTransactionResponse.fromEntity(transaction));
     }
     // @PostMapping:
@@ -88,7 +92,7 @@ public class FraudTransactionController {
     // http://localhost:8080/api/v1/transactions/process
     @PostMapping("/process")
 
-    // ResponseEntity<FraudTransaction>:
+    // ResponseEntity<FraudTransactionResponse>:
     // İşlem sonucunu HTTP yanıtı olarak döndürmemizi sağlar.
     //
     // @RequestBody:
@@ -100,8 +104,13 @@ public class FraudTransactionController {
     //
     // Önceden doğrudan FraudTransaction (Entity) alıyorduk.
     // Artık FraudTransactionRequest (DTO) alıyoruz.
-    public ResponseEntity<FraudTransaction> processTransaction(
-            @Valid @RequestBody FraudTransactionRequest request) {
+    public ResponseEntity<FraudTransactionResponse> processTransaction(
+            @Valid @RequestBody FraudTransactionRequest request,
+            @AuthenticationPrincipal(errorOnInvalidType = true) CompanyPrincipal principal) {
+
+        if (!request.getCompanyId().equals(principal.companyId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bu işlem için yetkiniz yok.");
+        }
 
 
         // 1. ADIM: YENİ ENTITY OLUŞTURMA
@@ -144,7 +153,8 @@ public class FraudTransactionController {
         // 100.000 TL veya altıysa -> APPROVED
         //
         // Ardından işlem veritabanına kaydediliyor.
-        FraudTransaction result = service.processTransaction(transaction);
+        // Firma kimliği, doğrulanan API anahtarından gelir.
+        FraudTransaction result = service.processTransaction(transaction, principal.companyId());
 
 
         // 4. ADIM: HTTP YANITI
@@ -155,8 +165,7 @@ public class FraudTransactionController {
         // result:
         // Kaydedilmiş işlemin bilgilerini JSON olarak gönderir.
         //
-        // İleride Response DTO oluşturarak
-        // dışarıya döndürdüğümüz alanları da sınırlandıracağız.
-        return ResponseEntity.ok(result);
+        // Kaydedilen işlemi ortak Response DTO üzerinden döndürüyoruz.
+        return ResponseEntity.ok(FraudTransactionResponse.fromEntity(result));
     }
 }

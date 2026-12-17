@@ -1,7 +1,11 @@
 package com.fraudguard.core.service;
 
 import com.fraudguard.core.entity.FraudTransaction;
-import com.fraudguard.core.entity.TransactionStatus;
+import com.fraudguard.core.exception.CompanyNotFoundException;
+import com.fraudguard.core.repository.CompanyRepository;
+import org.springframework.transaction.annotation.Transactional;
+import com.fraudguard.core.fraud.FraudAssessmentService;
+import com.fraudguard.core.fraud.FraudAssessment;
 import com.fraudguard.core.exception.TransactionNotFoundException;
 import com.fraudguard.core.repository.FraudTransactionRepository;
 
@@ -9,7 +13,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Service
@@ -17,35 +20,53 @@ public class FraudDetectionService {
 
     private final FraudTransactionRepository repository;
 
-    public FraudDetectionService(FraudTransactionRepository repository) {
+    private final FraudAssessmentService assessmentService;
+    private final CompanyRepository companyRepository;
+
+    public FraudDetectionService(FraudTransactionRepository repository,
+                                 FraudAssessmentService assessmentService, CompanyRepository companyRepository) {
         this.repository = repository;
+        this.assessmentService = assessmentService;
+        this.companyRepository = companyRepository;
     }
 
     // Mevcut fraud analizimiz
-    public FraudTransaction processTransaction(FraudTransaction transaction) {
+    @Transactional
+    public FraudTransaction processTransaction(FraudTransaction transaction, Long companyId) {
+        validateCompanyId(companyId);
+        transaction.setCompany(companyRepository.findById(companyId)
+                .orElseThrow(() -> new CompanyNotFoundException(companyId)));
 
         transaction.setTransactionDate(LocalDateTime.now());
 
-        BigDecimal limit = new BigDecimal("100000");
-
-        if (transaction.getAmount().compareTo(limit) > 0) {
-            transaction.setStatus(TransactionStatus.SUSPICIOUS);
-        } else {
-            transaction.setStatus(TransactionStatus.APPROVED);
-        }
+        FraudAssessment assessment = assessmentService.assess(transaction);
+        transaction.setStatus(assessment.status());
+        transaction.setRiskScore(assessment.riskScore());
+        transaction.setAssessmentVersion(assessment.assessmentVersion());
+        transaction.setMatchedRules(assessment.matchedRules());
 
         return repository.save(transaction);
     }
 
     // Yeni: ID ile işlem sorgulama
-    public FraudTransaction getTransactionById(Long id) {
+    @Transactional(readOnly = true)
+    public FraudTransaction getTransactionById(Long id, Long companyId) {
+        validateCompanyId(companyId);
 
-        return repository.findById(id)
+        return repository.findByIdAndCompany_Id(id, companyId)
                 .orElseThrow(() -> new TransactionNotFoundException(id));
     }
 
     // Yeni: İşlemleri sayfalayarak listeleme
-    public Page<FraudTransaction> getTransactions(Pageable pageable) {
-        return repository.findAll(pageable);
+    @Transactional(readOnly = true)
+    public Page<FraudTransaction> getTransactions(Pageable pageable, Long companyId) {
+        validateCompanyId(companyId);
+        return repository.findAllByCompany_Id(companyId, pageable);
+    }
+
+    private void validateCompanyId(Long companyId) {
+        if (companyId == null || companyId <= 0) {
+            throw new IllegalArgumentException("Firma ID sıfırdan büyük olmalıdır.");
+        }
     }
 }

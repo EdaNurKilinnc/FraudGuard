@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/fraudguard_db}
+    username: ${DB_USERNAME:fraudguard}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: ${FRAUDGUARD_MIGRATIONS_ENABLED:false}
+    baseline-on-migrate: false
+    clean-disabled: true
+  sql:
+    init:
+      mode: never

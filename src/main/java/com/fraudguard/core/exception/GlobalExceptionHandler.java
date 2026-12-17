@@ -47,9 +47,9 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(response);
     }
 
-    @ExceptionHandler(TransactionNotFoundException.class)
-    public ResponseEntity<Map<String, Object>> handleTransactionNotFound(
-            TransactionNotFoundException ex) {
+    @ExceptionHandler({TransactionNotFoundException.class, CompanyNotFoundException.class})
+    public ResponseEntity<Map<String, Object>> handleNotFound(
+            RuntimeException ex) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", 404);
         response.put("message", ex.getMessage());
