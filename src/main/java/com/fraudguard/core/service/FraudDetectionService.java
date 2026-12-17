@@ -1,5 +1,6 @@
 package com.fraudguard.core.service;
 
+import com.fraudguard.core.audit.TransactionAuditRepository;
 import com.fraudguard.core.entity.FraudTransaction;
 import com.fraudguard.core.exception.CompanyNotFoundException;
 import com.fraudguard.core.repository.CompanyRepository;
@@ -22,12 +23,15 @@ public class FraudDetectionService {
 
     private final FraudAssessmentService assessmentService;
     private final CompanyRepository companyRepository;
+    private final TransactionAuditRepository audit;
 
     public FraudDetectionService(FraudTransactionRepository repository,
-                                 FraudAssessmentService assessmentService, CompanyRepository companyRepository) {
+                                 FraudAssessmentService assessmentService, CompanyRepository companyRepository,
+                                 TransactionAuditRepository audit) {
         this.repository = repository;
         this.assessmentService = assessmentService;
         this.companyRepository = companyRepository;
+        this.audit = audit;
     }
 
     // Mevcut fraud analizimiz
@@ -45,7 +49,9 @@ public class FraudDetectionService {
         transaction.setAssessmentVersion(assessment.assessmentVersion());
         transaction.setMatchedRules(assessment.matchedRules());
 
-        return repository.save(transaction);
+        FraudTransaction saved = repository.save(transaction);
+        audit.recordCreated(companyId, saved.getId());
+        return saved;
     }
 
     // Yeni: ID ile işlem sorgulama

@@ -1,6 +1,7 @@
 package com.fraudguard.core.service;
 
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.audit.TransactionAuditRepository;
 import com.fraudguard.core.entity.Company;
 import com.fraudguard.core.exception.CompanyNotFoundException;
 import com.fraudguard.core.exception.TransactionNotFoundException;
@@ -53,7 +54,7 @@ class FraudDetectionServiceTest {
         FraudDetectionService service = new FraudDetectionService(
                 repository, new FraudAssessmentService(
                         new FraudRuleEngine(List.of(new HighAmountRule())),
-                        new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo());
+                        new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo(), mock(TransactionAuditRepository.class));
         FraudTransaction transaction = new FraudTransaction();
         transaction.setAmount(amount);
 
@@ -88,7 +89,7 @@ class FraudDetectionServiceTest {
         FraudTransactionRepository repository = mock(FraudTransactionRepository.class);
         FraudRuleEngine engine = mock(FraudRuleEngine.class);
         FraudDetectionService service = new FraudDetectionService(repository,
-                new FraudAssessmentService(engine, new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo());
+                new FraudAssessmentService(engine, new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo(), mock(TransactionAuditRepository.class));
         FraudTransaction transaction = new FraudTransaction();
         transaction.setAmount(amount);
         List<FraudRuleResult> matches = matched
@@ -109,7 +110,7 @@ class FraudDetectionServiceTest {
         FraudTransactionRepository repository = mock(FraudTransactionRepository.class);
         FraudRuleEngine engine = mock(FraudRuleEngine.class);
         FraudDetectionService service = new FraudDetectionService(repository,
-                new FraudAssessmentService(engine, new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo());
+                new FraudAssessmentService(engine, new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo(), mock(TransactionAuditRepository.class));
         FraudTransaction transaction = new FraudTransaction();
         transaction.setAmount(new BigDecimal("100"));
         IllegalStateException failure = new IllegalStateException("Kural çalıştırılamadı");
@@ -124,7 +125,7 @@ class FraudDetectionServiceTest {
         FraudTransactionRepository transactions = mock(FraudTransactionRepository.class);
         CompanyRepository companies = mock(CompanyRepository.class);
         FraudAssessmentService assessments = mock(FraudAssessmentService.class);
-        FraudDetectionService service = new FraudDetectionService(transactions, assessments, companies);
+        FraudDetectionService service = new FraudDetectionService(transactions, assessments, companies, mock(TransactionAuditRepository.class));
         when(companies.findById(999L)).thenReturn(Optional.empty());
 
         assertThrows(CompanyNotFoundException.class,
@@ -137,7 +138,7 @@ class FraudDetectionServiceTest {
         var transactions = mock(FraudTransactionRepository.class);
         var companies = mock(CompanyRepository.class);
         var assessments = mock(FraudAssessmentService.class);
-        var service = new FraudDetectionService(transactions, assessments, companies);
+        var service = new FraudDetectionService(transactions, assessments, companies, mock(TransactionAuditRepository.class));
         var transaction = new FraudTransaction();
         when(transactions.findByIdAndCompany_Id(42L, 1L)).thenReturn(Optional.of(transaction));
 
@@ -152,7 +153,7 @@ class FraudDetectionServiceTest {
     void emptyScopedQueryReturnsTheExistingNotFoundError() {
         var transactions = mock(FraudTransactionRepository.class);
         var service = new FraudDetectionService(transactions, mock(FraudAssessmentService.class),
-                mock(CompanyRepository.class));
+                mock(CompanyRepository.class), mock(TransactionAuditRepository.class));
         when(transactions.findByIdAndCompany_Id(42L, 1L)).thenReturn(Optional.empty());
 
         var failure = assertThrows(TransactionNotFoundException.class,
@@ -168,7 +169,7 @@ class FraudDetectionServiceTest {
         var transactions = mock(FraudTransactionRepository.class);
         var companies = mock(CompanyRepository.class);
         var assessments = mock(FraudAssessmentService.class);
-        var service = new FraudDetectionService(transactions, assessments, companies);
+        var service = new FraudDetectionService(transactions, assessments, companies, mock(TransactionAuditRepository.class));
         var pageable = PageRequest.of(1, 2, Sort.by(Sort.Direction.DESC, "id"));
         var page = new PageImpl<>(List.of(new FraudTransaction()), pageable, 7);
         when(transactions.findAllByCompany_Id(1L, pageable)).thenReturn(page);
@@ -187,7 +188,7 @@ class FraudDetectionServiceTest {
         var transactions = mock(FraudTransactionRepository.class);
         var companies = mock(CompanyRepository.class);
         var assessments = mock(FraudAssessmentService.class);
-        var service = new FraudDetectionService(transactions, assessments, companies);
+        var service = new FraudDetectionService(transactions, assessments, companies, mock(TransactionAuditRepository.class));
 
         assertThrows(IllegalArgumentException.class, () -> service.getTransactionById(42L, companyId));
         assertThrows(IllegalArgumentException.class,
@@ -202,7 +203,7 @@ class FraudDetectionServiceTest {
         var transactions = mock(FraudTransactionRepository.class);
         var companies = mock(CompanyRepository.class);
         var assessments = mock(FraudAssessmentService.class);
-        var service = new FraudDetectionService(transactions, assessments, companies);
+        var service = new FraudDetectionService(transactions, assessments, companies, mock(TransactionAuditRepository.class));
         Company trusted = mock(Company.class);
         FraudTransaction transaction = new FraudTransaction();
         transaction.setCompany(mock(Company.class));
@@ -215,6 +216,60 @@ class FraudDetectionServiceTest {
 
         assertSame(trusted, transaction.getCompany());
         verify(transactions).save(transaction);
+    }
+
+    @Test
+    void auditUsesPersistedIdAndTrustedCompanyAfterSaving() {
+        var transactions = mock(FraudTransactionRepository.class);
+        var audit = mock(TransactionAuditRepository.class);
+        var assessments = mock(FraudAssessmentService.class);
+        var service = new FraudDetectionService(transactions, assessments, companyRepositoryWithDemo(), audit);
+        var input = new FraudTransaction();
+        var saved = new FraudTransaction();
+        saved.setId(42L);
+        when(assessments.assess(input)).thenReturn(
+                new FraudAssessment(0, TransactionStatus.APPROVED, "rules-v1", List.of()));
+        when(transactions.save(input)).thenReturn(saved);
+
+        assertSame(saved, service.processTransaction(input, 1L));
+
+        var order = org.mockito.Mockito.inOrder(transactions, audit);
+        order.verify(transactions).save(input);
+        order.verify(audit).recordCreated(1L, 42L);
+        verifyNoMoreInteractions(audit);
+    }
+
+    @Test
+    void failedTransactionSaveDoesNotWriteAudit() {
+        var transactions = mock(FraudTransactionRepository.class);
+        var audit = mock(TransactionAuditRepository.class);
+        var assessments = mock(FraudAssessmentService.class);
+        var service = new FraudDetectionService(transactions, assessments, companyRepositoryWithDemo(), audit);
+        var input = new FraudTransaction();
+        when(assessments.assess(input)).thenReturn(
+                new FraudAssessment(0, TransactionStatus.APPROVED, "rules-v1", List.of()));
+        var failure = new IllegalStateException("Save failed");
+        when(transactions.save(input)).thenThrow(failure);
+
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> service.processTransaction(input, 1L)));
+        verifyNoInteractions(audit);
+    }
+
+    @Test
+    void auditFailureIsPropagatedRatherThanSilentlyIgnored() {
+        var transactions = mock(FraudTransactionRepository.class);
+        var audit = mock(TransactionAuditRepository.class);
+        var assessments = mock(FraudAssessmentService.class);
+        var service = new FraudDetectionService(transactions, assessments, companyRepositoryWithDemo(), audit);
+        var input = new FraudTransaction();
+        input.setId(42L);
+        when(assessments.assess(input)).thenReturn(
+                new FraudAssessment(0, TransactionStatus.APPROVED, "rules-v1", List.of()));
+        when(transactions.save(input)).thenReturn(input);
+        var failure = new IllegalStateException("Audit failed");
+        org.mockito.Mockito.doThrow(failure).when(audit).recordCreated(1L, 42L);
+
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> service.processTransaction(input, 1L)));
     }
 
     private CompanyRepository companyRepositoryWithDemo() {

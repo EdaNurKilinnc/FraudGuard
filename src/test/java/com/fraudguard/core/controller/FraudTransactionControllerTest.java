@@ -1,6 +1,7 @@
 package com.fraudguard.core.controller;
 
 import com.fraudguard.core.entity.FraudTransaction;
+import com.fraudguard.core.audit.TransactionAuditRepository;
 import com.fraudguard.core.entity.Company;
 import com.fraudguard.core.repository.CompanyRepository;
 import com.fraudguard.core.entity.TransactionStatus;
@@ -65,7 +66,7 @@ class FraudTransactionControllerTest {
         FraudDetectionService service = new FraudDetectionService(
                 repository, new FraudAssessmentService(
                         new FraudRuleEngine(List.of(new HighAmountRule())),
-                        new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo());
+                        new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo(), mock(TransactionAuditRepository.class));
         var processing = new com.fraudguard.core.idempotency.IdempotentTransactionService(service,
                 mock(com.fraudguard.core.idempotency.IdempotencyRepository.class),
                 new com.fraudguard.core.idempotency.TransactionRequestFingerprint(),

@@ -6,6 +6,7 @@ import com.fraudguard.core.service.CompanyApiKeyService;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -32,6 +33,8 @@ class IdempotentTransactionIntegrationTest {
     @Autowired CompanyRepository companies;
     @Autowired CompanyApiKeyService keys;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.fraudguard.core.service.FraudDetectionService fraud;
+    @Autowired com.fraudguard.core.audit.TransactionAuditRepository audit;
     MockMvc mvc;
     Long first;
     Long second;
@@ -57,13 +60,27 @@ class IdempotentTransactionIntegrationTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
     @AfterEach void cleanUp() {
-        for (Long id : new Long[]{first, second}) {
-            if (id == null) continue;
-            jdbc.update("DELETE FROM idempotency_records WHERE company_id=?", id);
-            jdbc.update("DELETE FROM transaction_audit_events WHERE company_id=?", id);
-            jdbc.update("DELETE FROM transactions WHERE company_id=?", id);
-            jdbc.update("DELETE FROM company_api_keys WHERE company_id=?", id);
-            jdbc.update("DELETE FROM companies WHERE id=?", id);
+        try {
+            // Every committed financial record needs exactly one matching, company-owned event.
+            for (Long id : new Long[]{first, second}) {
+                if (id == null) continue;
+                long count = jdbc.queryForObject("SELECT COUNT(*) FROM transactions WHERE company_id=?", Long.class, id);
+                assertEquals(count, auditCount(id));
+                assertEquals(count, jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM transactions t JOIN transaction_audit_events a
+                        ON a.transaction_id=t.id AND a.company_id=t.company_id
+                        WHERE t.company_id=? AND a.event_type='TRANSACTION_CREATED' AND a.occurred_at IS NOT NULL
+                        """, Long.class, id));
+            }
+        } finally {
+            for (Long id : new Long[]{first, second}) {
+                if (id == null) continue;
+                jdbc.update("DELETE FROM idempotency_records WHERE company_id=?", id);
+                jdbc.update("DELETE FROM transaction_audit_events WHERE company_id=?", id);
+                jdbc.update("DELETE FROM transactions WHERE company_id=?", id);
+                jdbc.update("DELETE FROM company_api_keys WHERE company_id=?", id);
+                jdbc.update("DELETE FROM companies WHERE id=?", id);
+            }
         }
     }
     MockHttpServletRequestBuilder request(String key, String amount) {
@@ -78,6 +95,7 @@ class IdempotentTransactionIntegrationTest {
     }
     long transactions() { return jdbc.queryForObject("SELECT COUNT(*) FROM transactions WHERE company_id=?", Long.class, first); }
     long records() { return jdbc.queryForObject("SELECT COUNT(*) FROM idempotency_records WHERE company_id=?", Long.class, first); }
+    long auditCount(Long companyId) { return jdbc.queryForObject("SELECT COUNT(*) FROM transaction_audit_events WHERE company_id=?", Long.class, companyId); }
     String process(String key, String amount) throws Exception {
         return mvc.perform(request(key, amount)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     }
@@ -194,7 +212,70 @@ class IdempotentTransactionIntegrationTest {
         try {
             assertThrows(Exception.class, () -> process("retry-key", "100"));
             assertEquals(0, transactions()); assertEquals(0, records());
+            assertEquals(0, auditCount(first));
         } finally { jdbc.execute("ALTER TABLE idempotency_records DROP CONSTRAINT "+constraint); }
         process("retry-key", "100"); assertEquals(1, transactions()); assertEquals(1, records());
+        assertEquals(1, auditCount(first));
+    }
+
+    @Test void auditMetadataIsPreservedOnReplayAndReadRequests() throws Exception {
+        String body = process("audited-key", "100");
+        long transactionId = JsonPath.<Number>read(body, "$.id").longValue();
+        var original = auditRow(transactionId);
+        assertEquals(first.longValue(), original.companyId());
+        assertEquals(transactionId, original.transactionId());
+        assertEquals("TRANSACTION_CREATED", original.eventType());
+        assertNotNull(original.occurredAt());
+        assertEquals(body, process("audited-key", "100"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/transactions/"+transactionId)
+                .header("X-API-Key", firstKey)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(transactionId));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/transactions")
+                .header("X-API-Key", firstKey)).andExpect(status().isOk());
+        assertEquals(original, auditRow(transactionId));
+        assertEquals(1, auditCount(first));
+        assertEquals(0, auditCount(second));
+    }
+
+    @ParameterizedTest @NullSource @ValueSource(strings = {"audit-retry"})
+    void auditFailureRollsBackEverythingAndRetrySucceeds(String key) throws Exception {
+        String constraint = "fail_audit_"+first;
+        jdbc.execute("ALTER TABLE transaction_audit_events ADD CONSTRAINT "+constraint+" CHECK(company_id<>"+first+")");
+        try {
+            assertThrows(Exception.class, () -> process(key, "100"));
+            assertEquals(0, transactions()); assertEquals(0, records()); assertEquals(0, auditCount(first));
+        } finally { jdbc.execute("ALTER TABLE transaction_audit_events DROP CONSTRAINT "+constraint); }
+        process(key, "100");
+        assertEquals(1, transactions()); assertEquals(key == null ? 0 : 1, records()); assertEquals(1, auditCount(first));
+    }
+
+    @Test void directServiceCallAlsoRollsBackWhenAuditFails() {
+        var input = new com.fraudguard.core.entity.FraudTransaction();
+        input.setMerchantId("direct"); input.setCustomerId("direct"); input.setAmount(new java.math.BigDecimal("100"));
+        String constraint = "fail_direct_audit_"+first;
+        jdbc.execute("ALTER TABLE transaction_audit_events ADD CONSTRAINT "+constraint+" CHECK(company_id<>"+first+")");
+        try {
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> fraud.processTransaction(input, first));
+            assertEquals(0, transactions()); assertEquals(0, auditCount(first));
+        } finally { jdbc.execute("ALTER TABLE transaction_audit_events DROP CONSTRAINT "+constraint); }
+        var retry = new com.fraudguard.core.entity.FraudTransaction();
+        retry.setMerchantId("direct"); retry.setCustomerId("direct"); retry.setAmount(new java.math.BigDecimal("100"));
+        assertNotNull(fraud.processTransaction(retry, first).getId());
+        assertEquals(1, transactions()); assertEquals(1, auditCount(first));
+    }
+
+    @Test void auditCannotBeWrittenOutsideAnExistingTransaction() {
+        assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,
+                () -> audit.recordCreated(first, 999L));
+        assertEquals(0, auditCount(first));
+    }
+
+    record AuditRow(long id, long companyId, long transactionId, String eventType, java.time.OffsetDateTime occurredAt) {}
+
+    AuditRow auditRow(long transactionId) {
+        return jdbc.queryForObject("""
+                SELECT id, company_id, transaction_id, event_type, occurred_at
+                FROM transaction_audit_events WHERE transaction_id=?
+                """, (rs, row) -> new AuditRow(rs.getLong(1), rs.getLong(2), rs.getLong(3),
+                rs.getString(4), rs.getObject(5, java.time.OffsetDateTime.class)), transactionId);
     }
 }
