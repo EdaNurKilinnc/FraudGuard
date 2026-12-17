@@ -66,7 +66,11 @@ class FraudTransactionControllerTest {
                 repository, new FraudAssessmentService(
                         new FraudRuleEngine(List.of(new HighAmountRule())),
                         new RiskScoringEngine(), new DecisionEngine()), companyRepositoryWithDemo());
-        mockMvc = MockMvcBuilders.standaloneSetup(new FraudTransactionController(service))
+        var processing = new com.fraudguard.core.idempotency.IdempotentTransactionService(service,
+                mock(com.fraudguard.core.idempotency.IdempotencyRepository.class),
+                new com.fraudguard.core.idempotency.TransactionRequestFingerprint(),
+                new tools.jackson.databind.ObjectMapper());
+        mockMvc = MockMvcBuilders.standaloneSetup(new FraudTransactionController(service, processing))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

@@ -6,6 +6,7 @@ import com.fraudguard.core.dto.FraudTransactionPageResponse;
 import com.fraudguard.core.dto.FraudTransactionRequest;
 import com.fraudguard.core.dto.FraudTransactionResponse;
 import com.fraudguard.core.service.FraudDetectionService;
+import com.fraudguard.core.idempotency.IdempotentTransactionService;
 import com.fraudguard.core.security.CompanyPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
@@ -45,6 +46,7 @@ public class FraudTransactionController {
     // final: Bu referansın constructor ile atanmasını
     // ve sonrasında başka bir nesneye atanamamasını sağlar.
     private final FraudDetectionService service;
+    private final IdempotentTransactionService processing;
 
 
     // CONSTRUCTOR (YAPICI METOT)
@@ -52,8 +54,9 @@ public class FraudTransactionController {
     // Bu yönteme Dependency Injection (Bağımlılık Enjeksiyonu) denir.
     //
     // Böylece Controller, Service nesnesini kendisi oluşturmak zorunda kalmaz.
-    public FraudTransactionController(FraudDetectionService service) {
+    public FraudTransactionController(FraudDetectionService service, IdempotentTransactionService processing) {
         this.service = service;
+        this.processing = processing;
     }
 
 
@@ -106,10 +109,15 @@ public class FraudTransactionController {
     // Artık FraudTransactionRequest (DTO) alıyoruz.
     public ResponseEntity<FraudTransactionResponse> processTransaction(
             @Valid @RequestBody FraudTransactionRequest request,
+            @RequestHeader org.springframework.http.HttpHeaders headers,
             @AuthenticationPrincipal(errorOnInvalidType = true) CompanyPrincipal principal) {
 
         if (!request.getCompanyId().equals(principal.companyId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bu işlem için yetkiniz yok.");
+        }
+        java.util.List<String> keys = headers.get("Idempotency-Key");
+        if (keys != null && keys.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tek bir Idempotency-Key gönderilmelidir.");
         }
 
 
@@ -154,7 +162,8 @@ public class FraudTransactionController {
         //
         // Ardından işlem veritabanına kaydediliyor.
         // Firma kimliği, doğrulanan API anahtarından gelir.
-        FraudTransaction result = service.processTransaction(transaction, principal.companyId());
+        FraudTransactionResponse result = processing.process(transaction, principal.companyId(),
+                keys == null ? null : keys.getFirst());
 
 
         // 4. ADIM: HTTP YANITI
@@ -166,6 +175,6 @@ public class FraudTransactionController {
         // Kaydedilmiş işlemin bilgilerini JSON olarak gönderir.
         //
         // Kaydedilen işlemi ortak Response DTO üzerinden döndürüyoruz.
-        return ResponseEntity.ok(FraudTransactionResponse.fromEntity(result));
+        return ResponseEntity.ok(result);
     }
 }

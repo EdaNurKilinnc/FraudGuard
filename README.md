@@ -2,7 +2,7 @@
 
 A Java/Spring Boot backend for explainable, rule-based financial transaction risk assessment with company-scoped access controls. Developed as a Computer Engineering graduation project.
 
-The current checkpoint covers stages 01–05: transaction APIs, a rule engine, risk scoring, versioned persistence, company isolation and user authentication. Stage 06.1 adds the SQL schema and tests for idempotency and audit; request replay and automatic audit writes are not yet connected to the HTTP processing flow. Machine learning and the React interface are planned.
+The current checkpoint covers stages 01–05: transaction APIs, a rule engine, risk scoring, versioned persistence, company isolation and user authentication. Stage 06.1 adds the idempotency/audit schema; 06.2 connects optional idempotency to transaction processing. Automatic audit writes remain the next step. Machine learning and the React interface are planned.
 
 ## Implemented features
 
@@ -27,9 +27,28 @@ The current checkpoint covers stages 01–05: transaction APIs, a rule engine, r
 - Composite transaction/company foreign keys to prevent cross-company links.
 - CHECK constraints to reject incomplete completed results and inconsistent timestamps.
 
-Keys are defined as 1–128 ASCII letters, digits or `._:-`. Only successful HTTP 200 result snapshots are supported by this initial schema. Processing and result fields will be populated by the next service integration step. No automatic expiry policy is implemented.
+Keys are defined as 1–128 ASCII letters, digits or `._:-`. Only successful HTTP 200 result snapshots are stored. No automatic expiry policy is implemented.
 
-V7 was tested on isolated H2 and a disposable local PostgreSQL database. It has not been applied to the existing application database. With normal migrations disabled and no new entity mappings, the existing V6 application remains usable. Existing POST requests still follow their original processing behavior; they do not yet have duplicate-request protection.
+V7 was tested on isolated H2 and a disposable local PostgreSQL database. It has not been applied to the existing application database. With normal migrations disabled and no new entity mappings, the existing V6 database remains usable for requests without an idempotency header. **Apply V7 through a reviewed, backed-up migration before using keyed requests against an existing database.** This code change does not enable automatic production migrations.
+
+### Stage 06.2 request processing
+
+An optional `Idempotency-Key` header on `POST /api/v1/transactions/process` enables company-scoped duplicate protection after V7 is installed:
+
+| Request | Behavior |
+| --- | --- |
+| No header | Existing behavior: process a new transaction |
+| First valid key | Claim key, assess transaction and store the response in one transaction |
+| Same company/key and equivalent payload | Return the original response DTO; no new assessment or transaction |
+| Same company/key with different payload | HTTP 409 |
+| Same key in another company | Independent processing |
+| Invalid or duplicate header | HTTP 400 |
+
+The SHA-256 fingerprint covers the endpoint/version, trusted company ID, merchant ID, customer ID and normalized amount. JSON property order and equivalent numeric scales (`100` versus `100.00`) do not change identity. Identifier whitespace is preserved; keys are not silently trimmed.
+
+The coordinator uses `READ_COMMITTED` isolation and a PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` claim. Concurrent requests wait for the winning transaction; after commit, duplicates read its completed response. Failed processing rolls back both the new transaction and its key reservation. A previously committed `PROCESSING` row receives 409 rather than being silently reprocessed. Replays use the stored snapshot even if the transaction is subsequently changed. Replay guarantees hold while the record is retained.
+
+There are no automatic audit writes yet. The audit table remains the foundation for stage 06.3.
 
 ## Architecture
 
@@ -152,7 +171,9 @@ mvn package
 java -jar target/core-0.0.1-SNAPSHOT.jar
 ```
 
-The default suite uses in-memory H2 test profiles. Stage 06.1 has 275 passing default test invocations (246 previous tests plus 29 schema tests). The PostgreSQL profile contains 19 test invocations after adding three V7 checks, using a disposable PostgreSQL 15.14 container. The expanded 19-test Docker suite has not yet been rerun in the current tool environment because Docker engine access was denied. V7 migration, constraints, JSONB and rollback were additionally verified in a separate disposable local PostgreSQL database. Surefire and Failsafe results are separate suites, recorded under `target/surefire-reports` and `target/failsafe-reports`.
+The default suite uses in-memory H2 test profiles. Stage 06.2 adds six fingerprint tests and 22 HTTP integration invocations to the previous 275 tests, for 303 default test invocations. The same 22 HTTP cases were also run successfully against a disposable local PostgreSQL database, including concurrent requests and rollback. Do not add the repeated database run to the default suite's unique test count.
+
+The Docker profile now defines 41 invocations: 19 persistence checks plus the same 22 HTTP checks inherited by `IdempotentTransactionPostgresIT`. The full expanded Docker suite has not been rerun in the current tool environment because engine access was denied. Surefire and Failsafe results are separate suites, recorded under `target/surefire-reports` and `target/failsafe-reports`.
 
 Tests cover amount boundaries, rule/scoring behavior, DTOs, HTTP/JSON responses, schema constraints and migrations, API-key rejection, role restrictions, CSRF, sessions and company isolation. H2 checks complement real PostgreSQL checks.
 
@@ -165,7 +186,7 @@ Tests cover amount boundaries, rule/scoring behavior, DTOs, HTTP/JSON responses,
 | 03 | Scoring, decisions and explanations | Implemented |
 | 04 | Assessment persistence and Flyway | Implemented |
 | 05 | Companies, isolation, API keys and user roles | Implemented |
-| 06 | Idempotency and audit events | In progress: 06.1 schema/tests complete; service integration next |
+| 06 | Idempotency and audit events | In progress: 06.1 schema + 06.2 idempotency integrated; audit writes next |
 | 07 | Supabase PostgreSQL migration | Planned |
 | 08 | ML data analysis, training and evaluation | Planned |
 | 09 | React management interface | Planned |
